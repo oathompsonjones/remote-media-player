@@ -6,29 +6,139 @@
         <title>Clubhouse display</title>
         <style>
             html,
-            body {
+            body,
+            main {
                 width: 100%;
                 height: 100%;
                 margin: 0;
-                background: #000;
-                overflow: hidden;
-                cursor: none;
             }
 
-            video {
-                width: 100%;
+            body {
+                background: #000;
+                cursor: none;
+                overflow: hidden;
+            }
+
+            video,
+            img,
+            iframe {
+                border: 0;
                 height: 100%;
                 object-fit: contain;
+                width: 100%;
+            }
+
+            iframe {
+                background: #fff;
             }
         </style>
     </head>
-    <body><video id="player" autoplay muted playsinline></video>
+    <body>
+        <main id="display"></main>
         <script>
-            const player = document.getElementById("player"); let playingId = null;
-            async function metadata() { try { const response = await fetch("/local-metadata", { cache: "no-store" }); return await response.json(); } catch { return null; } }
-            async function load() { const current = await metadata(); if (!current) { setTimeout(load, 10000); return; } playingId = current.id; player.src = "/current.mp4?video=" + encodeURIComponent(current.id); player.play().catch(() => { }); }
-            player.addEventListener("ended", async () => { const current = await metadata(); if (current && current.id !== playingId) await load(); else { player.currentTime = 0; player.play().catch(() => { }); } });
-            player.addEventListener("error", () => setTimeout(load, 5000)); load();
+            const display = document.getElementById("display");
+            let activeId = null;
+            let activeSha = null;
+            let timer = null;
+
+            async function refresh() {
+                try {
+                    const response = await fetch("/refresh", { cache: "no-store" });
+
+                    return response.ok ? await response.json() : null;
+                } catch {
+                    return null;
+                }
+            }
+
+            async function cached() {
+                try {
+                    const response = await fetch("/local-metadata", { cache: "no-store" });
+
+                    return response.ok ? await response.json() : null;
+                } catch {
+                    return null;
+                }
+            }
+
+            function scheduleRefresh() {
+                clearTimeout(timer);
+                timer = setTimeout(() => { void checkForChange(); }, 30_000);
+            }
+
+            async function checkForChange() {
+                const latest = await refresh();
+
+                if (latest && (latest.id !== activeId || latest.sha256 !== activeSha))
+                    await show(latest);
+                else
+                    scheduleRefresh();
+            }
+
+            async function show(media) {
+                if (!media)
+                    return;
+
+                activeId = media.id;
+                activeSha = media.sha256;
+                clearTimeout(timer);
+                display.replaceChildren();
+
+                switch (media.type) {
+                    case "video": {
+                        const player = document.createElement("video");
+
+                        player.autoplay = true;
+                        player.muted = true;
+                        player.playsInline = true;
+                        player.src = "/media/" + encodeURIComponent(media.id);
+                        player.addEventListener("ended", () => {
+                            void checkForChange().then(() => {
+                                if (activeId === media.id && activeSha === media.sha256) {
+                                    player.currentTime = 0;
+                                    void player.play().catch(() => { });
+                                }
+                            });
+                        });
+                        player.addEventListener("error", () => { timer = setTimeout(() => { void checkForChange(); }, 5000); });
+                        display.append(player);
+                        void player.play().catch(() => { });
+
+                        break;
+                    }
+                    case "image": {
+                        const image = document.createElement("img");
+
+                        image.alt = media.filename;
+                        image.src = "/media/" + encodeURIComponent(media.id);
+                        display.append(image);
+
+                        break;
+                    }
+                    case "page": {
+                        const page = document.createElement("iframe");
+
+                        page.setAttribute("sandbox", "allow-scripts");
+                        page.src = "/media/" + encodeURIComponent(media.id);
+                        display.append(page);
+
+                        break;
+                    }
+                }
+
+                scheduleRefresh();
+            }
+
+            async function start() {
+                const media = await refresh() ?? await cached();
+
+                if (media)
+                    await show(media);
+                else
+                    timer = setTimeout(() => { void start(); }, 10_000);
+            }
+
+            void start();
         </script>
     </body>
 </html>

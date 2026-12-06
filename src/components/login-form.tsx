@@ -10,7 +10,7 @@ import {
     Typography,
 } from "@mui/material";
 import type { ChangeEvent, FormEvent, ReactNode } from "react";
-import { useState } from "react";
+import { useCallback, useState } from "react";
 
 type Props = { readonly onAuthenticated: () => void; };
 
@@ -29,13 +29,13 @@ export function LoginForm({ onAuthenticated }: Props): ReactNode {
      * Submits the login form.
      * @param event - The form submit event.
      */
-    async function login(event: FormEvent<HTMLFormElement>): Promise<void> {
+    const login = useCallback(async (event: FormEvent<HTMLFormElement>): Promise<void> => {
         event.preventDefault();
         setError("");
         const headers = new Headers();
 
         headers.set("content-type", "application/json");
-        const response = await fetch("/api/matchday/login", {
+        const response = await fetch("/api/management/login", {
             body: JSON.stringify({ password, username }),
             credentials: "include",
             headers,
@@ -50,36 +50,35 @@ export function LoginForm({ onAuthenticated }: Props): ReactNode {
 
         onAuthenticated();
         setPassword("");
-    }
+    }, [onAuthenticated, password, username]);
 
     /**
      * Handles login form submission.
      * @param event - The form submit event.
      */
-    function handleSubmit(event: FormEvent<HTMLFormElement>): void {
+    const handleSubmit = useCallback((event: FormEvent<HTMLFormElement>): void => {
         void login(event);
-    }
+    }, [login]);
 
     /**
      * Handles username changes.
      * @param event - The input change event.
      */
-    function handleUsernameChange(event: ChangeEvent<HTMLInputElement>): void {
+    const handleUsernameChange = useCallback((event: ChangeEvent<HTMLInputElement>): void => {
         setUsername(event.target.value);
-    }
+    }, []);
 
     /**
      * Handles password changes.
      * @param event - The input change event.
      */
-    function handlePasswordChange(event: ChangeEvent<HTMLInputElement>): void {
+    const handlePasswordChange = useCallback((event: ChangeEvent<HTMLInputElement>): void => {
         setPassword(event.target.value);
-    }
+    }, []);
 
     return (
         <Container component="main" maxWidth="sm" sx={{ py: { md: 8, xs: 5 } }}>
             <Paper sx={{ p: { md: 4, xs: 3 } }} variant="outlined">
-                {/* eslint-disable-next-line react/jsx-no-bind */}
                 <Stack component="form" onSubmit={handleSubmit} spacing={2}>
                     <Typography
                         sx={{
@@ -93,7 +92,6 @@ export function LoginForm({ onAuthenticated }: Props): ReactNode {
                     <Typography>
                         Sign in to manage the display settings for the clubhouse TVs.
                     </Typography>
-                    {/* eslint-disable react/jsx-no-bind */}
                     <TextField
                         autoComplete="username"
                         label="Username"
@@ -109,7 +107,6 @@ export function LoginForm({ onAuthenticated }: Props): ReactNode {
                         type="password"
                         value={password}
                     />
-                    {/* eslint-enable react/jsx-no-bind */}
                     <Button size="large" type="submit" variant="contained">Sign in</Button>
                     {error ? <Alert severity="error">{error}</Alert> : null}
                 </Stack>

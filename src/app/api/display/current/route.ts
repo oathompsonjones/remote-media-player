@@ -1,21 +1,16 @@
 import { NextResponse } from "next/server";
-import { readVideoMetadata } from "lib/matchday";
+import { getCurrentDisplayMedia } from "lib/scheduler";
 
 export const dynamic = "force-dynamic";
 
 /**
- * Returns metadata for the video currently used by the display.
- * @returns The current video metadata response.
+ * Resolves the schedule using the server clock and returns its current media.
+ * @returns The current display media metadata response.
  */
 export async function GET(): Promise<NextResponse> {
-    const metadata = await readVideoMetadata();
-
-    if (!metadata)
-        return NextResponse.json({ error: "No video is configured" }, { status: 404 });
-
     const headers = new Headers();
 
     headers.set("cache-control", "no-store");
 
-    return NextResponse.json({ ...metadata, downloadUrl: "/current.mp4" }, { headers });
+    return NextResponse.json(await getCurrentDisplayMedia(), { headers });
 }

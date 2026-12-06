@@ -1,5 +1,5 @@
 import { mkdir, open, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
-import { maximumVideoSize } from "lib/matchday";
+import { maximumVideoSize } from "lib/video-processing";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 
@@ -14,6 +14,7 @@ export type ResumableUploadSession = {
     readonly filename: string;
     readonly size: number;
     readonly createdAt: string;
+    readonly sourceSha256?: string;
 };
 
 export type ResumableUploadStatus = ResumableUploadSession & {
@@ -45,6 +46,24 @@ function partPath(id: string): string {
 }
 
 /**
+ * Removes one expired or malformed upload session file.
+ * @param filename - The session metadata filename.
+ */
+async function removeExpiredSessionFile(filename: string): Promise<void> {
+    const existingId = filename.slice(0, -5);
+
+    try {
+        const metadataPath = path.join(uploadDirectory, filename);
+        const existing = JSON.parse(await readFile(metadataPath, "utf8")) as ResumableUploadSession;
+
+        if (Date.now() - new Date(existing.createdAt).getTime() > sessionLifetimeMilliseconds)
+            await removeUploadSession(existingId);
+    } catch {
+        await rm(path.join(uploadDirectory, filename), { force: true });
+    }
+}
+
+/**
  * Reads the details of an existing upload session.
  * @param id - The ID of the upload session to read.
  * @returns The upload session details.
@@ -64,45 +83,36 @@ async function readSession(id: string): Promise<ResumableUploadSession> {
  * Creates a persistent upload session and its temporary file.
  * @param filename - The original video filename.
  * @param size - The complete file size in bytes.
+ * @param sourceSha256 - The hash of the original file, computed by the client.
  * @returns The new session and initial offset.
  */
-export async function createUploadSession(filename: string, size: number): Promise<ResumableUploadStatus> {
+export async function createUploadSession(
+    filename: string,
+    size: number,
+    sourceSha256: string,
+): Promise<ResumableUploadStatus> {
     if (!filename.toLowerCase().endsWith(".mp4"))
         throw new Error("Only MP4 files are accepted");
 
     if (!Number.isSafeInteger(size) || size <= 0 || size > maximumVideoSize)
         throw new Error("The video must be between 1 byte and 5 GB");
 
+    if (!(/^[a-f0-9]{64}$/u).test(sourceSha256))
+        throw new Error("A valid source file SHA-256 hash is required");
+
     await mkdir(uploadDirectory, { recursive: true });
 
     // Expired sessions are removed opportunistically whenever a new upload begins.
-    for (const _filename of await readdir(uploadDirectory)) {
-        if (!_filename.endsWith(".json"))
-            continue;
+    const sessionFiles = (await readdir(uploadDirectory)).filter((sessionFile) => sessionFile.endsWith(".json"));
 
-        const existingId = _filename.slice(0, -5);
-
-        try {
-            // eslint-disable-next-line no-await-in-loop
-            const existing = JSON.parse(await readFile(path.join(
-                uploadDirectory,
-                _filename,
-            ), "utf8")) as ResumableUploadSession;
-
-            if (Date.now() - new Date(existing.createdAt).getTime() > sessionLifetimeMilliseconds)
-                // eslint-disable-next-line no-await-in-loop
-                await removeUploadSession(existingId);
-        } catch {
-            // eslint-disable-next-line no-await-in-loop
-            await rm(path.join(uploadDirectory, _filename), { force: true });
-        }
-    }
+    await Promise.all(sessionFiles.map(removeExpiredSessionFile));
 
     const session: ResumableUploadSession = {
         createdAt: new Date().toISOString(),
-        filename: path.basename(filename).replace(/[^a-zA-Z0-9._ -]/gu, "_") || "matchday.mp4",
+        filename: path.basename(filename).replace(/[^a-zA-Z0-9._ -]/gu, "_") || "uploaded-video.mp4",
         id: randomUUID(),
         size,
+        sourceSha256,
     };
 
     const handle = await open(partPath(session.id), "wx");
@@ -152,6 +162,7 @@ export async function appendUploadChunk(id: string, offset: number, chunk: Uint8
         let written = 0;
 
         while (written < chunk.byteLength) {
+            // Each partial write must finish before advancing to the next byte position.
             // eslint-disable-next-line no-await-in-loop
             const result = await file.write(chunk, written, chunk.byteLength - written, size + written);
 

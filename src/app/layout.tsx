@@ -1,7 +1,7 @@
 import "styles/global.css";
 import "styles/background.css";
 import type { Metadata, Viewport } from "next";
-import { AppThemeProvider } from "contexts/theme-context";
+import { AppShell } from "components/app-shell";
 import { Footer } from "components/footer";
 import { Header } from "components/header";
 import { Inter } from "next/font/google";
@@ -26,16 +26,15 @@ const structuredData = JSON.stringify({
     url: "https://bsrfc-video.oathompsonjones.co.uk",
 }).replace(/</gu, "\\u003c");
 
-// https://realfavicongenerator.net (remove the mask icon and msapplication stuff)
 export const metadata: Metadata = {
-    description: "Manage the current matchday video for Bishop's Stortford Rugby Football Club.",
+    description: "Manage the current display media for Bishop's Stortford Rugby Football Club.",
     icons: {
         apple: logo.src,
         icon: logo.src,
         shortcut: logo.src,
     },
     keywords: [],
-    title: "Matchday Display | Bishop's Stortford Rugby Football Club",
+    title: "Display Manager | Bishop's Stortford Rugby Football Club",
 };
 
 export const viewport: Viewport = {
@@ -45,29 +44,32 @@ export const viewport: Viewport = {
 };
 
 /**
- * A wrapper to build every page.
- * @param props - The props to pass to the layout.
- * @param props.children - The children to render.
- * @returns A page wrapper.
+ * Provides the document shell and passes the website shell to the path-aware layout component.
+ * @param props - The application layout props.
+ * @param props.children - The current route content.
+ * @returns The HTML document.
  */
-export default function Layout({ children }: { readonly children: ReactNode; }): ReactNode {
+export default function RootLayout({ children }: { readonly children: ReactNode; }): ReactNode {
     return (
         <html lang="en">
-            <body className={inter.className}>
-                <script
-                    // eslint-disable-next-line react/no-danger
-                    dangerouslySetInnerHTML={{
-                        // eslint-disable-next-line @typescript-eslint/naming-convention
-                        __html: structuredData,
-                    }}
-                    type="application/ld+json"
-                />
-                <AppThemeProvider>
-                    <noscript>You need to enable JavaScript to run this app.</noscript>
-                    <Header />
-                    <main>{children}</main>
-                    <Footer />
-                </AppThemeProvider>
+            <body>
+                <AppShell
+                    fontClassName={inter.className}
+                    footer={<Footer />}
+                    header={<Header />}
+                    structuredData={(
+                        <script
+                            // eslint-disable-next-line react/no-danger
+                            dangerouslySetInnerHTML={{
+                                // eslint-disable-next-line @typescript-eslint/naming-convention
+                                __html: structuredData,
+                            }}
+                            type="application/ld+json"
+                        />
+                    )}
+                >
+                    {children}
+                </AppShell>
             </body>
         </html>
     );

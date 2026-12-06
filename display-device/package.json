@@ -2,7 +2,7 @@
     "private": true,
     "type": "module",
     "scripts": {
-        "build": "tsc -p tsconfig.json && cp playback.html dist/playback.html",
+        "build": "tsc -p tsconfig.json && cp playback.html dist/playback.html && cp ../public/default-logo.svg dist/default-logo.svg && cp ../public/default-inter.woff2 dist/default-inter.woff2",
         "lint": "pnpm --dir .. exec eslint --fix --config display-device/eslint.config.mjs display-device",
         "start": "node dist/display.js"
     },

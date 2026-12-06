@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds and starts the local display server.
-# Network access is optional: the display can play its cached video while the
+# Network access is optional: the display can play its cached media while the
 # VPS is unreachable.
 set -e
 

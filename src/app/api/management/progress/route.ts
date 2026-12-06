@@ -1,11 +1,11 @@
-import { getMatchdayProgress, subscribeMatchdayProgress } from "lib/matchday";
+import { getVideoProcessingProgress, subscribeVideoProgress } from "lib/video-processing";
 import { hasMatchdaySession } from "lib/auth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /**
- * Streams matchday upload progress to the authenticated client.
+ * Streams video processing progress to the authenticated client.
  * @returns A server-sent event stream.
  */
 export async function GET(): Promise<Response> {
@@ -23,7 +23,7 @@ export async function GET(): Promise<Response> {
             unsubscribe?.();
         },
         start(controller): void {
-            const send = (progress: ReturnType<typeof getMatchdayProgress>): void => {
+            const send = (progress: ReturnType<typeof getVideoProcessingProgress>): void => {
                 if (cancelled)
                     return;
 
@@ -35,19 +35,17 @@ export async function GET(): Promise<Response> {
                 }
             };
 
-            unsubscribe = subscribeMatchdayProgress(send);
-            send(getMatchdayProgress());
+            unsubscribe = subscribeVideoProgress(send);
+            send(getVideoProcessingProgress());
         },
     });
 
-    return new Response(stream, {
-        headers: {
-            /* eslint-disable @typescript-eslint/naming-convention */
-            "Cache-Control": "no-cache, no-transform",
-            Connection: "keep-alive",
-            "Content-Type": "text/event-stream",
-            "X-Accel-Buffering": "no",
-            /* eslint-enable @typescript-eslint/naming-convention */
-        },
-    });
+    const headers = new Headers();
+
+    headers.set("Cache-Control", "no-cache, no-transform");
+    headers.set("Connection", "keep-alive");
+    headers.set("Content-Type", "text/event-stream");
+    headers.set("X-Accel-Buffering", "no");
+
+    return new Response(stream, { headers });
 }

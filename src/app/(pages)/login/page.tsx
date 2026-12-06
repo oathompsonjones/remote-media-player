@@ -2,6 +2,7 @@
 
 import { LoginForm } from "components/login-form";
 import type { ReactNode } from "react";
+import { useCallback } from "react";
 import { useRouter } from "next/navigation";
 
 /**
@@ -14,10 +15,9 @@ export default function LoginPage(): ReactNode {
     /**
      * Redirects to the manager after successful authentication.
      */
-    function handleAuthenticated(): void {
+    const handleAuthenticated = useCallback((): void => {
         router.replace("/");
-    }
+    }, [router]);
 
-    // eslint-disable-next-line react/jsx-no-bind
     return <LoginForm onAuthenticated={handleAuthenticated} />;
 }

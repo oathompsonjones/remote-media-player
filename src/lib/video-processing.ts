@@ -1,7 +1,7 @@
-import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
 import { execFile, spawn } from "node:child_process";
-import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, stat } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { createInterface } from "node:readline";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -9,12 +9,9 @@ import { promisify } from "node:util";
 const execFileAsync = promisify(execFile);
 const storageDirectory = process.env.MATCHDAY_STORAGE_PATH ?? "/var/lib/rugby-display";
 const temporaryDirectory = path.join(storageDirectory, ".uploading");
-const videoPath = path.join(storageDirectory, "current.mp4");
 const metadataPath = path.join(storageDirectory, "metadata.json");
 
 export const maximumVideoSize = 5 * 1024 * 1024 * 1024;
-const sessionLifetimeMilliseconds = 30 * 24 * 60 * 60 * 1000;
-
 export type VideoMetadata = {
     id: string;
     filename: string;
@@ -29,16 +26,16 @@ export type VideoMetadata = {
     sha256: string;
 };
 
-export type MatchdayProgress = {
+export type VideoProcessingProgress = {
     readonly state: "active" | "error" | "idle" | "optimising" | "uploading";
     readonly progress: number;
     readonly error?: string;
     readonly metadata?: VideoMetadata;
 };
 
-type ProgressListener = (progress: MatchdayProgress) => void;
+type ProgressListener = (progress: VideoProcessingProgress) => void;
 
-let currentProgress: MatchdayProgress = {
+let currentProgress: VideoProcessingProgress = {
     progress: 0,
     state: "idle",
 };
@@ -46,19 +43,19 @@ let currentProgress: MatchdayProgress = {
 const progressListeners = new Set<ProgressListener>();
 
 /**
- * Gets the current matchday processing progress.
+ * Gets the current video processing progress.
  * @returns The current progress.
  */
-export function getMatchdayProgress(): MatchdayProgress {
+export function getVideoProcessingProgress(): VideoProcessingProgress {
     return currentProgress;
 }
 
 /**
- * Subscribes to matchday processing progress.
+ * Subscribes to video processing progress.
  * @param listener - The progress listener to subscribe to.
  * @returns A function that removes the listener.
  */
-export function subscribeMatchdayProgress(listener: ProgressListener): () => void {
+export function subscribeVideoProgress(listener: ProgressListener): () => void {
     progressListeners.add(listener);
 
     return (): void => {
@@ -67,10 +64,10 @@ export function subscribeMatchdayProgress(listener: ProgressListener): () => voi
 }
 
 /**
- * Publishes matchday processing progress.
+ * Publishes video processing progress.
  * @param progress - The new progress.
  */
-function publishMatchdayProgress(progress: MatchdayProgress): void {
+function publishVideoProcessingProgress(progress: VideoProcessingProgress): void {
     currentProgress = progress;
 
     for (const listener of progressListeners)
@@ -78,101 +75,15 @@ function publishMatchdayProgress(progress: MatchdayProgress): void {
 }
 
 /**
- * Reads the configured session secret.
- * @returns The configured secret.
- * @throws If the secret is missing or too short.
+ * Reads legacy video metadata for migration into the media library.
+ * @returns The legacy metadata, or null when no metadata exists.
  */
-function requiredSecret(): string {
-    const secret = process.env.MATCHDAY_SESSION_SECRET;
-
-    if (secret === undefined || secret.length < 32)
-        throw new Error("MATCHDAY_SESSION_SECRET must be at least 32 characters");
-
-    return secret;
-}
-
-/**
- * Creates a signed session token.
- * @returns The signed session token.
- */
-export function createSessionToken(): string {
-    const payload = `matchday:${Date.now()}`;
-    const signature = createHmac("sha256", requiredSecret()).update(payload).digest("base64url");
-
-    return `${payload}.${signature}`;
-}
-
-/**
- * Checks a signed session token and its expiry.
- * @param token - The session token to validate.
- * @returns Whether the token is valid.
- */
-export function isValidSessionToken(token: string | undefined): boolean {
-    if (token === undefined)
-        return false;
-
-    let decodedToken: string;
-
-    try {
-        decodedToken = decodeURIComponent(token);
-    } catch {
-        return false;
-    }
-
-    const separator = decodedToken.lastIndexOf(".");
-
-    if (separator < 1)
-        return false;
-
-    const payload = decodedToken.slice(0, separator);
-    const issuedAt = Number(payload.split(":")[1]);
-
-    if (!Number.isFinite(issuedAt) || Date.now() - issuedAt > sessionLifetimeMilliseconds || issuedAt > Date.now())
-        return false;
-
-    const supplied = Buffer.from(decodedToken.slice(separator + 1));
-    const expected = createHmac("sha256", requiredSecret()).update(payload).digest("base64url");
-
-    return supplied.length === expected.length && timingSafeEqual(supplied, Buffer.from(expected));
-}
-
-/**
- * Checks administrator credentials.
- * @param username - The submitted username.
- * @param password - The submitted password.
- * @returns Whether the credentials are valid.
- */
-export function credentialsAreValid(username: string, password: string): boolean {
-    return username === (process.env.MATCHDAY_ADMIN_USERNAME ?? "admin") &&
-        password === (process.env.MATCHDAY_ADMIN_PASSWORD ?? "");
-}
-
-/**
- * Reads the current video metadata.
- * @returns The current metadata, or null when no metadata exists.
- */
-export async function readVideoMetadata(): Promise<VideoMetadata | null> {
+export async function readLegacyVideoMetadata(): Promise<VideoMetadata | null> {
     try {
         return JSON.parse(await readFile(metadataPath, "utf8")) as VideoMetadata;
     } catch {
         return null;
     }
-}
-
-/**
- * Creates a stream for the current video.
- * @returns The current video stream.
- */
-export function streamVideo(): ReturnType<typeof createReadStream> {
-    return createReadStream(videoPath);
-}
-
-/**
- * Reads statistics for the current video.
- * @returns The current video statistics.
- */
-export async function videoStats(): Promise<Awaited<ReturnType<typeof stat>>> {
-    return stat(videoPath);
 }
 
 /**
@@ -207,6 +118,10 @@ async function inspectVideo(
     filePath: string,
 ): Promise<Pick<VideoMetadata, "audioCodec" | "duration" | "height" | "videoCodec" | "width">> {
     const { stdout } = await execFileAsync("ffprobe", [
+        "-protocol_whitelist",
+        "file",
+        "-f",
+        "mov,mp4",
         "-v",
         "error",
         "-show_entries",
@@ -250,6 +165,10 @@ async function transcodeForDisplay(inputPath: string, outputPath: string, durati
     await new Promise<void>((resolve, reject) => {
         const process = spawn("ffmpeg", [
             "-y",
+            "-protocol_whitelist",
+            "file",
+            "-f",
+            "mov,mp4",
             "-i",
             inputPath,
             "-vf",
@@ -308,7 +227,7 @@ async function transcodeForDisplay(inputPath: string, outputPath: string, durati
 
             const progress = Math.min(95, Math.max(0, Math.round(outputTime / duration * 95)));
 
-            publishMatchdayProgress({ progress, state: "optimising" });
+            publishVideoProcessingProgress({ progress, state: "optimising" });
         });
 
         process.once("error", (error: Error): void => {
@@ -328,7 +247,7 @@ async function transcodeForDisplay(inputPath: string, outputPath: string, durati
             progressReader.close();
 
             if (code === 0) {
-                publishMatchdayProgress({ progress: 95, state: "optimising" });
+                publishVideoProcessingProgress({ progress: 95, state: "optimising" });
                 resolve();
             } else {
                 reject(new Error(stderr.trim() || `ffmpeg exited with code ${code ?? "unknown"}`));
@@ -352,7 +271,7 @@ async function writeUploadToDisk(
     let written = 0;
     let lastProgress = -1;
 
-    publishMatchdayProgress({ progress: 0, state: "uploading" });
+    publishVideoProcessingProgress({ progress: 0, state: "uploading" });
 
     for await (const chunk of body as AsyncIterable<Uint8Array> & ReadableStream<Uint8Array>) {
         written += chunk.byteLength;
@@ -365,7 +284,7 @@ async function writeUploadToDisk(
 
             if (progress !== lastProgress) {
                 lastProgress = progress;
-                publishMatchdayProgress({ progress, state: "uploading" });
+                publishVideoProcessingProgress({ progress, state: "uploading" });
             }
         }
 
@@ -382,21 +301,77 @@ async function writeUploadToDisk(
     });
 
     if (lastProgress < 100)
-        publishMatchdayProgress({ progress: 100, state: "uploading" });
+        publishVideoProcessingProgress({ progress: 100, state: "uploading" });
 }
 
 /**
- * Validates and atomically replaces the current video.
- * @param body - The incoming video stream.
- * @param filename - The original filename.
- * @param contentLength - The optional request content length.
- * @returns The metadata for the replaced video.
+ * Optimises a staged video and registers it at its permanent path.
+ * @param uploadedPath - Path to the original uploaded video.
+ * @param transcodedPath - Temporary path for the optimised result.
+ * @param filename - The original filename shown in the library.
+ * @param destinationPath - Permanent path for the optimised video.
+ * @param mediaId - The identifier used for the media-library item.
+ * @returns Metadata for the optimised video.
  */
-// eslint-disable-next-line max-statements
-export async function replaceVideo(
+async function transcodeUploadedVideo(
+    uploadedPath: string,
+    transcodedPath: string,
+    filename: string,
+    destinationPath: string,
+    mediaId: string,
+): Promise<VideoMetadata> {
+    publishVideoProcessingProgress({ progress: 0, state: "optimising" });
+    const inputDetails = await inspectVideo(uploadedPath);
+
+    try {
+        await transcodeForDisplay(uploadedPath, transcodedPath, inputDetails.duration);
+    } catch (error) {
+        process.stderr.write(`Video transcode failed: ${String(error)}\n`);
+        throw new Error("The video could not be optimised for the display");
+    }
+
+    publishVideoProcessingProgress({ progress: 96, state: "optimising" });
+
+    const details = await inspectVideo(transcodedPath);
+
+    publishVideoProcessingProgress({ progress: 97, state: "optimising" });
+
+    const { size } = await stat(transcodedPath);
+
+    publishVideoProcessingProgress({ progress: 98, state: "optimising" });
+
+    const metadata: VideoMetadata = {
+        ...details,
+        filename: path.basename(filename).replace(/[^a-zA-Z0-9._ -]/gu, "_") || "uploaded-video.mp4",
+        id: mediaId,
+        mimeType: "video/mp4",
+        sha256: await sha256File(transcodedPath),
+        size,
+        uploadedAt: new Date().toISOString(),
+    };
+
+    publishVideoProcessingProgress({ progress: 99, state: "optimising" });
+    await rename(transcodedPath, destinationPath);
+    publishVideoProcessingProgress({ metadata, progress: 100, state: "active" });
+
+    return metadata;
+}
+
+/**
+ * Validates, stages, and optimises an uploaded MP4 for the display library.
+ * @param body - The incoming video stream.
+ * @param filename - The original uploaded filename.
+ * @param contentLength - Optional request content length.
+ * @param destinationPath - Permanent path for the optimised video.
+ * @param mediaId - The identifier used for the media-library item.
+ * @returns Metadata for the optimised video.
+ */
+export async function transcodeVideo(
     body: ReadableStream<Uint8Array>,
     filename: string,
-    contentLength?: number,
+    contentLength: number | undefined,
+    destinationPath: string,
+    mediaId: string,
 ): Promise<VideoMetadata> {
     if (!filename.toLowerCase().endsWith(".mp4"))
         throw new Error("Only MP4 files are accepted");
@@ -411,47 +386,9 @@ export async function replaceVideo(
     try {
         await writeUploadToDisk(body, uploadedPath, contentLength);
 
-        publishMatchdayProgress({ progress: 0, state: "optimising" });
-
-        const inputDetails = await inspectVideo(uploadedPath);
-
-        try {
-            await transcodeForDisplay(uploadedPath, transcodedPath, inputDetails.duration);
-        } catch (error) {
-            console.error("Matchday transcode failed", error);
-            throw new Error("The video could not be optimised for the display");
-        }
-
-        publishMatchdayProgress({ progress: 96, state: "optimising" });
-
-        const details = await inspectVideo(transcodedPath);
-
-        publishMatchdayProgress({ progress: 97, state: "optimising" });
-
-        const { size } = await stat(transcodedPath);
-
-        publishMatchdayProgress({ progress: 98, state: "optimising" });
-
-        const metadata: VideoMetadata = {
-            ...details,
-            filename: path.basename(filename).replace(/[^a-zA-Z0-9._ -]/gu, "_") || "matchday.mp4",
-            id: crypto.randomUUID(),
-            mimeType: "video/mp4",
-            sha256: await sha256File(transcodedPath),
-            size,
-            uploadedAt: new Date().toISOString(),
-        };
-
-        publishMatchdayProgress({ progress: 99, state: "optimising" });
-
-        await rename(transcodedPath, videoPath);
-        await writeFile(metadataPath, `${JSON.stringify(metadata, null, 2)}\n`, "utf8");
-
-        publishMatchdayProgress({ metadata, progress: 100, state: "active" });
-
-        return metadata;
+        return await transcodeUploadedVideo(uploadedPath, transcodedPath, filename, destinationPath, mediaId);
     } catch (error) {
-        publishMatchdayProgress({
+        publishVideoProcessingProgress({
             error: error instanceof Error
                 ? error.message
                 : "Upload failed; the existing video remains active",
@@ -463,5 +400,65 @@ export async function replaceVideo(
     } finally {
         await rm(uploadedPath, { force: true });
         await rm(transcodedPath, { force: true });
+    }
+}
+
+/**
+ * Creates a compact JPEG preview from an optimized MP4.
+ * @param videoPath - The optimized video file.
+ * @param thumbnailPath - The destination JPEG file.
+ * @param seekSeconds - The timestamp in the video to capture the thumbnail from.
+ */
+async function extractThumbnail(videoPath: string, thumbnailPath: string, seekSeconds: string): Promise<void> {
+    await new Promise<void>((resolve, reject) => {
+        const process = spawn("ffmpeg", [
+            "-y",
+            "-ss",
+            seekSeconds,
+            "-protocol_whitelist",
+            "file",
+            "-f",
+            "mov,mp4",
+            "-i",
+            videoPath,
+            "-frames:v",
+            "1",
+            "-vf",
+            "scale=480:270:force_original_aspect_ratio=decrease",
+            "-q:v",
+            "4",
+            thumbnailPath,
+        ], { stdio: "ignore" });
+
+        process.once("error", reject);
+        process.once("close", (code: number | null): void => {
+            if (code !== 0) {
+                reject(new Error(`ffmpeg thumbnail generation exited with code ${code ?? "unknown"}`));
+
+                return;
+            }
+
+            stat(thumbnailPath).then((file) => {
+                if (file.size > 0)
+                    resolve();
+                else
+                    reject(new Error("ffmpeg produced no thumbnail frame"));
+            }).catch(reject);
+        });
+    });
+}
+
+/**
+ * Creates a video thumbnail, attempting to capture a frame at 5 seconds,
+ * and falling back to 0 seconds if the first attempt fails.
+ * @param videoPath - The source video file.
+ * @param thumbnailPath - The destination JPEG file.
+ */
+export async function createVideoThumbnail(videoPath: string, thumbnailPath: string): Promise<void> {
+    try {
+        await extractThumbnail(videoPath, thumbnailPath, "5");
+    } catch {
+        await rm(thumbnailPath, { force: true });
+        await extractThumbnail(videoPath, thumbnailPath, "0");
     }
 }

@@ -10,6 +10,7 @@ import type { ReactNode } from "react";
  * @returns An error page.
  */
 export default function Error({ error, reset }: { readonly error: Error; readonly reset: () => void; }): ReactNode {
+    // Preserve the error in server logs for diagnosing failures from the error boundary.
     // eslint-disable-next-line no-console
     console.error(error);
 

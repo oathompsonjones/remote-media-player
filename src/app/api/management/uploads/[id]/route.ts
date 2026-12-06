@@ -20,16 +20,13 @@ export async function HEAD(_request: Request, context: Context): Promise<Respons
     try {
         const { id } = await context.params;
         const session = await getUploadSession(id);
+        const headers = new Headers();
 
-        return new Response(null, {
-            /* eslint-disable @typescript-eslint/naming-convention */
-            headers: {
-                "Cache-Control": "no-store",
-                "Upload-Length": String(session.size),
-                "Upload-Offset": String(session.offset),
-            },
-            /* eslint-enable */
-        });
+        headers.set("Cache-Control", "no-store");
+        headers.set("Upload-Length", String(session.size));
+        headers.set("Upload-Offset", String(session.offset));
+
+        return new Response(null, { headers });
     } catch (error) {
         return NextResponse.json(
             { error: error instanceof Error ? error.message : "Upload session not found" },
@@ -65,13 +62,12 @@ export async function PATCH(request: Request, context: Context): Promise<NextRes
             return NextResponse.json({ error: "Chunk exceeds the 8 MB limit" }, { status: 413 });
 
         const newOffset = await appendUploadChunk(id, offset, chunk);
+        const headers = new Headers();
 
-        return NextResponse.json({ offset: newOffset }, {
-            headers: {
-                // eslint-disable-next-line @typescript-eslint/naming-convention
-                "Cache-Control": "no-store", "Upload-Offset": String(newOffset),
-            },
-        });
+        headers.set("Cache-Control", "no-store");
+        headers.set("Upload-Offset", String(newOffset));
+
+        return NextResponse.json({ offset: newOffset }, { headers });
     } catch (error) {
         const message = error instanceof Error ? error.message : "Could not save upload chunk";
         const status = message.includes("not found") || message.includes("expired") ? 404 : 409;

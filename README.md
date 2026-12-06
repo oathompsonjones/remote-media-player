@@ -1,10 +1,10 @@
 # Rugby Club Matchday Display
 
-This is a single-video matchday display manager. The VPS stores one validated current MP4 and its metadata; a display device periodically downloads a verified local copy and plays that copy in Chromium. Playback does not depend on the VPS remaining reachable.
+This application manages a scheduled library of MP4 videos, JPEG/PNG images, and standalone HTML pages. Media and schedule data are stored on disk by the Next.js server. A display device downloads the item selected by the server and plays its local copy in Chromium; if the server becomes unreachable, it keeps playing the cached item.
 
 ## Existing application
 
-The project uses Next.js 16.3.5 App Router, React 19, TypeScript 7, and plain global CSS. It has no database, authentication package, or existing reverse-proxy configuration in this repository. The matchday manager therefore uses a filesystem outside the application, signed HTTP-only session cookies, and Node.js route handlers.
+The project uses the Next.js App Router, React, TypeScript, and MUI. It has no database or authentication package. The management interface uses signed HTTP-only session cookies, filesystem storage, and Node.js route handlers.
 
 ## VPS setup
 
@@ -17,9 +17,9 @@ sudo install -d -o <app-user> -g <app-user> -m 750 /var/lib/rugby-display/.uploa
 
 Set the variables in the deployment environment using [.env.example](.env.example). `MATCHDAY_SESSION_SECRET` must be at least 32 characters. Do not commit the real `.env` file. The application process needs read/write access to `/var/lib/rugby-display`.
 
-The management page is `/matchday`. The read-only display-device metadata endpoint is `/api/display/current`, and the local video URL is `/matchday/current.mp4`. The media route supports HTTP ranges, but the display device downloads once and plays from its own disk.
+The management interface is at `/` (sign in at `/login`). Visit `/current` to open the media selected for the display at that moment. The display device reads current media metadata from `/api/display/current` and downloads the selected item from `/api/display/media/{id}`.
 
-Configure the existing VPS reverse proxy to pass `/matchday`, `/api`, and the Next.js application to the existing Next process. If the proxy supports upload limits, set the site limit above 5 GB (for nginx, `client_max_body_size 5G`). Do not configure the proxy to serve the storage directory directly unless you prefer that over the built-in range-capable media route; never put the storage directory inside the application or public tree.
+Configure the existing VPS reverse proxy to pass the application and `/api` routes to the Next.js process. If the proxy supports upload limits, allow uploads above 5 GB (for nginx, `client_max_body_size 5G`). Keep `MATCHDAY_STORAGE_PATH` outside the application’s public tree. It contains `scheduler.json`, the `media` library, and resumable upload chunks under `.uploading/resumable`.
 
 ## Display device setup
 
@@ -139,14 +139,14 @@ The labwc autostart waits for the local playback server at `http://127.0.0.1:878
 
 The display server starts independently of the network. On startup, `start.sh` checks whether the GitHub remote is reachable. If it is, it attempts a fast-forward-only `git pull` and `npm install`; if the network is unavailable, the update is skipped. If an update fails, the existing checkout is used and startup continues. The display then builds and starts the local server regardless.
 
-The local server serves the cached video locally, then attempts to synchronise with the VPS. If the VPS or network is unavailable, synchronisation fails harmlessly and the existing local video remains available. This means the display can boot, start Chromium, and play its cached video with no network connection at all.
+The local server serves the cached media item, then checks the VPS for updates. If the VPS or network is unavailable, synchronisation fails harmlessly and the display continues playing its cached item. This means the display can boot, start Chromium, and continue playback with no network connection.
 
-The first boot needs one successful sync before there is anything to play. Connect the machine to the network for the initial synchronisation, then verify that a video is cached before deploying it somewhere without network access.
+The repository’s default HTML page is available when no schedule entry is active. Connect the machine to the network for its initial synchronisation and verify the intended media is cached before deploying it somewhere without network access.
 
 
 ## Operational notes
 
-Upload progress is reported in the management page. A new upload is streamed to `.uploading`, inspected by `ffprobe`, then re-encoded with `ffmpeg` (25fps, H.264 high profile, no audio, faststart) for smooth playback on the display, hashed, and only then moved to `current.mp4`; a failed upload or re-encode is removed while the previous active video remains available. There is intentionally no archive, history, playlist, schedule, or database.
+MP4 uploads are resumable and are inspected with `ffprobe`, then re-encoded with `ffmpeg` (25fps, H.264 high profile, no audio, faststart) for smooth playback. Images and standalone HTML pages are stored in the media library as uploaded. Schedule entries have required start and end times and cannot overlap. Uploaded media is retained while scheduled and for a limited period afterward; there is no database.
 
 The current implementation logs upload failures and display-device sync failures to the process/systemd logs. View them with `journalctl -u rugby-display.service` on the display device and the process manager logs on the VPS.
 To set your project up with just one command, add the following script to your `.bashrc` file:

@@ -1,7 +1,6 @@
-import { MatchdayManager } from "components/matchday-manager";
 import type { ReactNode } from "react";
+import { SchedulerManager } from "components/scheduler-manager";
 import { hasMatchdaySession } from "lib/auth";
-import { readVideoMetadata } from "lib/matchday";
 import { redirect } from "next/navigation";
 
 export const dynamic = "force-dynamic";
@@ -14,5 +13,5 @@ export default async function Home(): Promise<ReactNode> {
     if (!await hasMatchdaySession())
         redirect("/login");
 
-    return <MatchdayManager authenticated initialMetadata={await readVideoMetadata()} />;
+    return <SchedulerManager />;
 }
